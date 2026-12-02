@@ -281,6 +281,7 @@ export default function UserPanel({ panelUserId, currentUser, selectedDate, onDa
       title: task.title,
       description: task.description,
       estimated_minutes: task.estimated_minutes,
+      ...(task.start_time ? { start_time: task.start_time, end_time: task.end_time } : {}),
       actual_seconds: 0,
       timer_started_at: null,
       is_complete: false,

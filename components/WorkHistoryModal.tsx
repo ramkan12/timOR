@@ -5,7 +5,7 @@ import { History, X } from 'lucide-react'
 import { format } from 'date-fns'
 import { supabase } from '@/lib/supabase'
 import { Task, WorkSession } from '@/types'
-import { endOfDayMs, minutesToDisplay } from '@/lib/utils'
+import { endOfDayMs, formatTimeRange, minutesToDisplay, slotOnDate } from '@/lib/utils'
 import { MIN_SESSION_SECONDS } from '@/lib/workSessions'
 
 interface Props {
@@ -62,6 +62,8 @@ export default function WorkHistoryModal({ task, isSleeping, onClose }: Props) {
   const dayEnd = endOfDayMs(task.date)
   const dayStart = dayEnd - DAY_MS
   const pct = (ms: number) => Math.min(100, Math.max(0, ((ms - dayStart) / DAY_MS) * 100))
+  // Scheduled slot, drawn as a dashed outline behind the actual sessions
+  const plan = task.start_time && task.end_time ? slotOnDate(task.date, task.start_time, task.end_time) : null
 
   const isRiham = task.user_id === 'riham'
   const blockColor = isRiham ? 'bg-rose-400' : 'bg-sky-500'
@@ -91,7 +93,7 @@ export default function WorkHistoryModal({ task, isSleeping, onClose }: Props) {
         <div className="p-5 space-y-4">
           {sessions === null ? (
             <p className={`text-sm ${muted}`}>Loading…</p>
-          ) : rows.length === 0 ? (
+          ) : rows.length === 0 && !plan ? (
             <div className="py-4 text-center">
               <p className={`text-sm ${muted}`}>No work sessions yet.</p>
               <p className={`mt-1 text-xs ${faint}`}>Timer runs under a minute aren&apos;t counted. History starts from when this feature was added.</p>
@@ -99,9 +101,13 @@ export default function WorkHistoryModal({ task, isSleeping, onClose }: Props) {
           ) : (
             <>
               <p className="text-sm">
-                <span className="font-semibold">Total: {durationLabel(totalSeconds)}</span>
+                <span className="font-semibold">Total: {rows.length ? durationLabel(totalSeconds) : '0m'}</span>
                 <span className={muted}> across {rows.length} session{rows.length === 1 ? '' : 's'}</span>
               </p>
+
+              {plan && (
+                <p className={`-mt-2 text-xs ${muted}`}>Planned: {formatTimeRange(task.start_time!, task.end_time!)}</p>
+              )}
 
               {/* Day timeline, 6 AM → 6 AM */}
               <div>
@@ -109,6 +115,13 @@ export default function WorkHistoryModal({ task, isSleeping, onClose }: Props) {
                   {TICKS.map(t => (
                     <span key={t.h} className={`absolute inset-y-0 w-px ${isSleeping ? 'bg-slate-600' : 'bg-stone-200'}`} style={{ left: `${(t.h / 24) * 100}%` }} />
                   ))}
+                  {plan && (
+                    <span
+                      title={`Planned ${formatTimeRange(task.start_time!, task.end_time!)}`}
+                      className={`absolute inset-y-0 rounded-sm border-2 border-dashed ${isSleeping ? 'border-slate-300/70' : 'border-stone-500/60'}`}
+                      style={{ left: `${pct(plan.startMs)}%`, width: `max(4px, ${pct(plan.endMs) - pct(plan.startMs)}%)` }}
+                    />
+                  )}
                   {rows.map((r, i) => (
                     <span
                       key={i}
@@ -147,7 +160,10 @@ export default function WorkHistoryModal({ task, isSleeping, onClose }: Props) {
               </ul>
               <p className={`text-xs ${faint}`}>
                 Timer runs under a minute aren&apos;t counted.
-                {rows.some(r => r.markedDone) && ' Striped = marked done without a timer (its estimate, ending when it was marked done).'}
+                {plan && ' Dashed outline = planned time.'}
+                {rows.some(r => r.markedDone) && (plan
+                  ? ' Striped = marked done without a timer (placed in its planned time).'
+                  : ' Striped = marked done without a timer (its estimate, ending when it was marked done).')}
               </p>
             </>
           )}

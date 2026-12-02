@@ -5,7 +5,7 @@ import { Play, Square, CheckCircle2, Clock, Pencil, Copy, Trash2, GripVertical, 
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { CardStyle, Task, UserId } from '@/types'
-import { minutesToDisplay, secondsToDisplay, getElapsedSeconds, completedCreditSeconds } from '@/lib/utils'
+import { minutesToDisplay, secondsToDisplay, getElapsedSeconds, formatTimeRange, completedCreditSeconds } from '@/lib/utils'
 import { supabase } from '@/lib/supabase'
 import { getCardLook } from '@/lib/cardStyles'
 import { logWorkSession } from '@/lib/workSessions'
@@ -151,6 +151,7 @@ export default function TaskCard({ task, currentUser, isReadOnly, isSleeping, on
             <span className="flex items-center gap-1">
               <Clock size={11} />
               {minutesToDisplay(task.estimated_minutes)}
+              {task.start_time && task.end_time && ` · ${formatTimeRange(task.start_time, task.end_time)}`}
             </span>
             {totalActualSeconds > 0 && (
               <span className={`font-medium ${isRunning ? (isRiham ? 'text-rose-400' : 'text-sky-400') : isSleeping ? 'text-slate-300' : 'text-stone-600'}`}>

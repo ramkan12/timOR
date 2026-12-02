@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase'
 import { Task } from '@/types'
+import { slotOnDate } from '@/lib/utils'
 
 // Timer runs shorter than this are treated as accidental taps and not recorded.
 export const MIN_SESSION_SECONDS = 60
@@ -22,14 +23,17 @@ export async function logWorkSession(task: Pick<Task, 'id' | 'user_id' | 'timer_
 
 // Marked done with no tracked time: progress credits the full estimate (completedCreditSeconds),
 // so Work History shows that estimate as a block ending at the moment it was marked done.
-export async function logMarkedDone(task: Pick<Task, 'id' | 'user_id' | 'estimated_minutes'>, markedAtMs: number = Date.now()) {
-  const seconds = task.estimated_minutes * 60
+// With a scheduled time range, the entry is placed in that real slot on the task's day instead.
+export async function logMarkedDone(task: Pick<Task, 'id' | 'user_id' | 'estimated_minutes' | 'date' | 'start_time' | 'end_time'>, markedAtMs: number = Date.now()) {
+  const slot = task.start_time && task.end_time ? slotOnDate(task.date, task.start_time, task.end_time) : null
+  const endMs = slot ? slot.endMs : markedAtMs
+  const seconds = slot ? Math.round((slot.endMs - slot.startMs) / 1000) : task.estimated_minutes * 60
   if (seconds <= 0) return
   await supabase.from('work_sessions').insert({
     task_id: task.id,
     user_id: task.user_id,
-    started_at: new Date(markedAtMs - seconds * 1000).toISOString(),
-    ended_at: new Date(markedAtMs).toISOString(),
+    started_at: new Date(endMs - seconds * 1000).toISOString(),
+    ended_at: new Date(endMs).toISOString(),
     seconds,
     kind: 'marked_done',
   })

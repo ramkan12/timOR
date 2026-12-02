@@ -84,8 +84,46 @@ export function formatDateLabel(dateStr: string): string {
   const t = new Date(today + 'T00:00:00')
   t.setDate(t.getDate() + 1)
   const tomorrow = format(t, 'yyyy-MM-dd')
-  if (dateStr === today) return 'Today'
-  if (dateStr === yesterday) return 'Yesterday'
-  if (dateStr === tomorrow) return 'Tomorrow'
-  return format(new Date(dateStr + 'T00:00:00'), 'MMM d, yyyy')
+  // Always the full weekday + date ("Sunday, Nov 29, 2026"), with a Today/Yesterday/Tomorrow prefix
+  const full = format(new Date(dateStr + 'T00:00:00'), 'EEEE, MMM d, yyyy')
+  if (dateStr === today) return `Today · ${full}`
+  if (dateStr === yesterday) return `Yesterday · ${full}`
+  if (dateStr === tomorrow) return `Tomorrow · ${full}`
+  return full
+}
+
+// ── Scheduled time range (tasks.start_time / end_time, "HH:MM" or "HH:MM:SS") ──
+
+function toMinutes(t: string): number {
+  const [h, m] = t.split(':').map(Number)
+  return h * 60 + m
+}
+
+// Minutes from start to end; an end earlier than the start means the range runs past midnight.
+export function rangeMinutes(start: string, end: string): number {
+  const diff = toMinutes(end) - toMinutes(start)
+  return diff >= 0 ? diff : diff + 24 * 60
+}
+
+// Round up to the duration picker's 15-minute steps (max 7h 45m).
+export function roundUpToQuarter(minutes: number): number {
+  return Math.min(Math.ceil(minutes / 15) * 15, 7 * 60 + 45)
+}
+
+// "3:30–4:50 PM", or "11:30 AM–1:00 PM" when AM/PM differs.
+export function formatTimeRange(start: string, end: string): string {
+  const fmt = (t: string) => {
+    const mins = toMinutes(t)
+    const h24 = Math.floor(mins / 60)
+    const h12 = h24 % 12 === 0 ? 12 : h24 % 12
+    return { text: `${h12}:${String(mins % 60).padStart(2, '0')}`, ampm: h24 < 12 ? 'AM' : 'PM' }
+  }
+  const a = fmt(start), b = fmt(end)
+  return a.ampm === b.ampm ? `${a.text}–${b.text} ${b.ampm}` : `${a.text} ${a.ampm}–${b.text} ${b.ampm}`
+}
+
+// The scheduled slot as local timestamps on the task's day (end rolls into the next day if needed).
+export function slotOnDate(dateStr: string, start: string, end: string): { startMs: number; endMs: number } {
+  const startMs = new Date(`${dateStr}T00:00:00`).getTime() + toMinutes(start) * 60_000
+  return { startMs, endMs: startMs + rangeMinutes(start, end) * 60_000 }
 }

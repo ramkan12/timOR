@@ -43,6 +43,8 @@ export interface Task {
   created_at: string
   tab_id: string | null // legacy (tabs were removed); always null for new tasks
   due_date: string | null // legacy (tabs were removed); always null for new tasks
+  start_time: string | null // optional scheduled slot, 'HH:MM:SS' (Postgres time)
+  end_time: string | null
 }
 
 // A saved look for a card, remembered by normalized title + description so every

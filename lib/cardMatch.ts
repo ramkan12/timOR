@@ -30,6 +30,8 @@ export interface CommonCard {
   title: string
   description: string | null
   estimated_minutes: number
+  start_time?: string | null
+  end_time?: string | null
   count: number
   lastSeen: string
 }
@@ -38,12 +40,14 @@ interface CardSource {
   title: string
   description: string | null
   estimated_minutes: number
+  start_time?: string | null
+  end_time?: string | null
   date: string
   created_at: string
 }
 
 // Group tasks into "same card" clusters and return the n most frequent.
-// Each cluster keeps the newest title/description/estimate as its prefill.
+// Each cluster keeps the newest title/description/estimate/time range as its prefill.
 export function topCommonCards(tasks: CardSource[], n = 5): CommonCard[] {
   const sorted = [...tasks].sort((a, b) =>
     b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at)
@@ -56,6 +60,8 @@ export function topCommonCards(tasks: CardSource[], n = 5): CommonCard[] {
       title: t.title,
       description: t.description,
       estimated_minutes: t.estimated_minutes,
+      start_time: t.start_time ?? null,
+      end_time: t.end_time ?? null,
       count: 1,
       lastSeen: t.date,
     })

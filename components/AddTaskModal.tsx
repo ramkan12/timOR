@@ -5,7 +5,7 @@ import { X, Sparkles } from 'lucide-react'
 import { format, parseISO, subDays } from 'date-fns'
 import { supabase } from '@/lib/supabase'
 import { CardStyle, Task, UserId } from '@/types'
-import { todayString, minutesToDisplay } from '@/lib/utils'
+import { todayString, minutesToDisplay, rangeMinutes, roundUpToQuarter } from '@/lib/utils'
 import { CommonCard, findCardStyle, normalizeText, topCommonCards } from '@/lib/cardMatch'
 import { CardLookChoice, PLAIN_LOOK, SEASON_LABELS, currentPalette, getCardLook, isPlainLook, normalizeColorId, slotId } from '@/lib/cardStyles'
 import { paletteSeasonForDate } from '@/lib/season'
@@ -30,6 +30,10 @@ export default function AddTaskModal({ userId, date, sortOrder = 0, onClose, onT
   const [description, setDescription] = useState(existingTask?.description ?? '')
   const [hours, setHours] = useState(existingTask ? Math.floor(existingTask.estimated_minutes / 60) : 1)
   const [minutes, setMinutes] = useState(existingTask ? existingTask.estimated_minutes % 60 : 0)
+  // Optional scheduled slot ("HH:MM"); setting both auto-fills the duration
+  const [startTime, setStartTime] = useState(existingTask?.start_time?.slice(0, 5) ?? '')
+  const [endTime, setEndTime] = useState(existingTask?.end_time?.slice(0, 5) ?? '')
+  const [rangeHint, setRangeHint] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [styles, setStyles] = useState<CardStyle[]>([])
@@ -46,13 +50,17 @@ export default function AddTaskModal({ userId, date, sortOrder = 0, onClose, onT
     if (isEditing) return
     const since = format(subDays(parseISO(todayString()), COMMON_WINDOW_DAYS), 'yyyy-MM-dd')
     supabase.from('tasks')
-      .select('title, description, estimated_minutes, date, created_at')
+      .select('*') // '*' so start/end time come along once those columns exist
       .eq('user_id', userId)
       .gte('date', since)
       .then(({ data }) => { if (data) setCommonCards(topCommonCards(data)) })
   }, [userId, isEditing])
 
-  const savedStyle = findCardStyle(styles, title, description)
+  // A look is keyed by title + description, so renaming a card would lose its color.
+  // While editing, fall back to the look the card had before the edit and carry it over on save.
+  const matchedNow = findCardStyle(styles, title, description)
+  const originalStyle = existingTask ? findCardStyle(styles, existingTask.title, existingTask.description) : undefined
+  const savedStyle = matchedNow ?? originalStyle
   const look: CardLookChoice = customLook ?? savedStyle ?? PLAIN_LOOK
   // Palette of the day being viewed, so editing on Dec 31 shows winter colors
   const paletteSeason = paletteSeasonForDate(date)
@@ -61,26 +69,46 @@ export default function AddTaskModal({ userId, date, sortOrder = 0, onClose, onT
   const palette = currentPalette(paletteSeason)
   const seasonInfo = SEASON_LABELS[paletteSeason]
 
+  function updateRange(start: string, end: string) {
+    setStartTime(start)
+    setEndTime(end)
+    if (!start || !end) { setRangeHint(''); return }
+    const exact = rangeMinutes(start, end)
+    if (exact === 0) { setRangeHint(''); return }
+    const rounded = roundUpToQuarter(exact)
+    setHours(Math.floor(rounded / 60))
+    setMinutes(rounded % 60)
+    setRangeHint(exact === rounded
+      ? `Duration set from time · ${minutesToDisplay(rounded)}`
+      : `Duration set from time · ${minutesToDisplay(exact)} → ${minutesToDisplay(rounded)}`)
+  }
+
   function applyCommonCard(card: CommonCard) {
     setTitle(card.title)
     setDescription(card.description ?? '')
     setHours(Math.min(Math.floor(card.estimated_minutes / 60), HOUR_OPTIONS[HOUR_OPTIONS.length - 1]))
     setMinutes(MINUTE_OPTIONS.includes(card.estimated_minutes % 60) ? card.estimated_minutes % 60 : 0)
+    setStartTime(card.start_time?.slice(0, 5) ?? '')
+    setEndTime(card.end_time?.slice(0, 5) ?? '')
+    setRangeHint('')
     setCustomLook(null)
     setError('')
   }
 
   async function saveLook() {
-    if (!customLook) return
-    if (isPlainLook(customLook)) {
-      if (savedStyle) await supabase.from('card_styles').delete().eq('id', savedStyle.id)
+    // Nothing picked: still carry the old color over if the edit changed the title/description
+    const lookToSave = customLook ?? (!matchedNow && originalStyle ? { color: originalStyle.color } : null)
+    if (!lookToSave) return
+    if (isPlainLook(lookToSave)) {
+      // Only clear the look stored under the current text; other cards with the old text keep theirs
+      if (matchedNow) await supabase.from('card_styles').delete().eq('id', matchedNow.id)
       return
     }
     await supabase.from('card_styles').upsert({
       user_id: userId,
       title_key: normalizeText(title),
       desc_key: normalizeText(description),
-      color: customLook.color,
+      color: lookToSave.color,
       pattern: 'plain', // patterns were retired; column kept for old rows
       updated_at: new Date().toISOString(),
     }, { onConflict: 'user_id,title_key,desc_key' })
@@ -92,6 +120,8 @@ export default function AddTaskModal({ userId, date, sortOrder = 0, onClose, onT
     e.preventDefault()
     if (!title.trim()) { setError('Title is required'); return }
     if (estimatedMinutes === 0) { setError('Please set an estimated duration'); return }
+    if (!!startTime !== !!endTime) { setError('Add both times or clear them'); return }
+    if (startTime && startTime === endTime) { setError('Start and end time can’t be the same'); return }
 
     setSaving(true)
 
@@ -99,6 +129,11 @@ export default function AddTaskModal({ userId, date, sortOrder = 0, onClose, onT
       title: title.trim(),
       description: description.trim() || null,
       estimated_minutes: estimatedMinutes,
+      // Only send the time columns when a range is involved, so saving still works on a
+      // database that hasn't added start_time / end_time yet
+      ...(startTime || endTime || existingTask?.start_time
+        ? { start_time: startTime || null, end_time: endTime || null }
+        : {}),
     }
 
     const { error: dbError } = isEditing
@@ -194,6 +229,23 @@ export default function AddTaskModal({ userId, date, sortOrder = 0, onClose, onT
               rows={2}
               className="w-full rounded-lg border border-stone-200 px-3 py-2 text-base sm:text-sm text-stone-800 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-stone-300 resize-none"
             />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-stone-600 mb-1.5">
+              Time <span className="text-stone-400 font-normal">(optional)</span>
+            </label>
+            <div className="flex items-center gap-2">
+              <input type="time" value={startTime} onChange={e => updateRange(e.target.value, endTime)} aria-label="Start time" className="w-full rounded-lg border border-stone-200 px-3 py-2 text-base sm:text-sm text-stone-800 focus:outline-none focus:ring-2 focus:ring-stone-300" />
+              <span className="text-xs text-stone-400">to</span>
+              <input type="time" value={endTime} onChange={e => updateRange(startTime, e.target.value)} aria-label="End time" className="w-full rounded-lg border border-stone-200 px-3 py-2 text-base sm:text-sm text-stone-800 focus:outline-none focus:ring-2 focus:ring-stone-300" />
+              {(startTime || endTime) && (
+                <button type="button" onClick={() => updateRange('', '')} title="Clear time" className="p-2 rounded-lg text-stone-400 hover:text-stone-600 hover:bg-stone-100 transition-colors">
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+            {rangeHint && <p className="mt-1 text-[11px] text-stone-400">{rangeHint}</p>}
           </div>
 
           <div>

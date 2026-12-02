@@ -71,3 +71,7 @@ create policy "allow all on work_sessions" on work_sessions for all using (true)
 
 -- If work_sessions already exists without it:
 alter table work_sessions add column if not exists kind text not null default 'timer';
+
+-- Optional scheduled time range on a task (e.g. a class from 3:30 to 4:50 PM)
+alter table tasks add column if not exists start_time time;
+alter table tasks add column if not exists end_time time;
