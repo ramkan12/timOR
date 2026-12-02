@@ -6,7 +6,7 @@ import { format, parseISO, subDays } from 'date-fns'
 import { supabase } from '@/lib/supabase'
 import { CardStyle, Task, UserId } from '@/types'
 import { todayString, minutesToDisplay, rangeMinutes, roundUpToQuarter } from '@/lib/utils'
-import { CommonCard, findCardStyle, normalizeText, topCommonCards } from '@/lib/cardMatch'
+import { CommonCard, findCardStyle, normalizeText, sameCardStyles, topCommonCards } from '@/lib/cardMatch'
 import { CardLookChoice, PLAIN_LOOK, SEASON_LABELS, currentPalette, getCardLook, isPlainLook, normalizeColorId, slotId } from '@/lib/cardStyles'
 import { paletteSeasonForDate } from '@/lib/season'
 
@@ -22,6 +22,15 @@ interface Props {
 const HOUR_OPTIONS = Array.from({ length: 8 }, (_, i) => i)
 const MINUTE_OPTIONS = [0, 15, 30, 45]
 const COMMON_WINDOW_DAYS = 30
+
+// Usual-card tile order: the longest-text cards move to the end, which is the wider bottom row
+function tileOrder(cards: CommonCard[]): CommonCard[] {
+  const bottomCount = Math.max(0, cards.length - 3)
+  if (bottomCount === 0) return cards
+  const textLength = (c: CommonCard) => c.title.length + (c.description?.length ?? 0)
+  const longest = new Set([...cards].sort((a, b) => textLength(b) - textLength(a)).slice(0, bottomCount))
+  return [...cards.filter(c => !longest.has(c)), ...cards.filter(c => longest.has(c))]
+}
 
 export default function AddTaskModal({ userId, date, sortOrder = 0, onClose, onTaskAdded, existingTask }: Props) {
   const isEditing = !!existingTask
@@ -99,9 +108,11 @@ export default function AddTaskModal({ userId, date, sortOrder = 0, onClose, onT
     // Nothing picked: still carry the old color over if the edit changed the title/description
     const lookToSave = customLook ?? (!matchedNow && originalStyle ? { color: originalStyle.color } : null)
     if (!lookToSave) return
+    // Every saved row for this same card (same title, near-identical description), so all
+    // copies of it, including the usual-card tiles, always share one color
+    const family = sameCardStyles(styles, title, description)
     if (isPlainLook(lookToSave)) {
-      // Only clear the look stored under the current text; other cards with the old text keep theirs
-      if (matchedNow) await supabase.from('card_styles').delete().eq('id', matchedNow.id)
+      if (family.length) await supabase.from('card_styles').delete().in('id', family.map(f => f.id))
       return
     }
     await supabase.from('card_styles').upsert({
@@ -112,6 +123,12 @@ export default function AddTaskModal({ userId, date, sortOrder = 0, onClose, onT
       pattern: 'plain', // patterns were retired; column kept for old rows
       updated_at: new Date().toISOString(),
     }, { onConflict: 'user_id,title_key,desc_key' })
+    const others = family.filter(f => f.color !== lookToSave.color)
+    if (others.length) {
+      await supabase.from('card_styles')
+        .update({ color: lookToSave.color, updated_at: new Date().toISOString() })
+        .in('id', others.map(f => f.id))
+    }
   }
 
   const estimatedMinutes = hours * 60 + minutes
@@ -181,24 +198,29 @@ export default function AddTaskModal({ userId, date, sortOrder = 0, onClose, onT
                 <Sparkles size={12} className="text-amber-400" />
                 Your usual cards
               </label>
-              <div className="flex flex-col gap-1.5">
-                {commonCards.map(card => {
+              {/* Tiles: 3 across on top, the rest (2) share the wider second row.
+                  The longest-text cards go in that wider row so they can be read in full. */}
+              <div className="grid grid-cols-6 gap-1.5">
+                {tileOrder(commonCards).map((card, i) => {
                   const cardLook = getCardLook(findCardStyle(styles, card.title, card.description), false, paletteSeason)
+                  const topRow = Math.min(commonCards.length, 3)
+                  const span = i < 3
+                    ? (topRow === 1 ? 'col-span-6' : topRow === 2 ? 'col-span-3' : 'col-span-2')
+                    : (commonCards.length - 3 === 1 ? 'col-span-6' : 'col-span-3')
                   return (
                     <button
                       key={`${card.title}|${card.description ?? ''}`}
                       type="button"
                       onClick={() => applyCommonCard(card)}
                       style={cardLook?.style}
-                      className={`w-full text-left rounded-lg border px-3 py-1.5 transition-all hover:shadow-md hover:-translate-y-px ${cardLook?.className ?? 'bg-white border-stone-200'}`}
+                      title={[card.title, card.description].filter(Boolean).join(' · ')}
+                      className={`${span} flex min-h-[3.25rem] flex-col overflow-hidden text-left rounded-xl border px-2.5 py-2 transition-all hover:shadow-md hover:-translate-y-px ${cardLook?.className ?? 'bg-white border-stone-200'}`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-xs font-semibold text-stone-800">{card.title}</span>
-                        <span className="flex-shrink-0 text-[10px] text-stone-400">{minutesToDisplay(card.estimated_minutes)}</span>
-                      </div>
+                      <span className="line-clamp-2 text-xs font-semibold leading-snug text-stone-800 [overflow-wrap:anywhere]">{card.title}</span>
                       {card.description && (
-                        <p className="truncate text-[11px] text-stone-500">{card.description.replace(/\s+/g, ' ')}</p>
+                        <span className={`mt-0.5 ${i < 3 ? 'line-clamp-2' : 'line-clamp-3'} text-[10.5px] leading-snug text-stone-500`}>{card.description.replace(/\s+/g, ' ')}</span>
                       )}
+                      <span className="mt-auto pt-1 text-[10px] font-medium text-stone-400">{minutesToDisplay(card.estimated_minutes)}</span>
                     </button>
                   )
                 })}

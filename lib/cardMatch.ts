@@ -11,11 +11,18 @@ export function normalizeText(s: string | null | undefined): string {
 
 // Descriptions count as "the same card" if they're equal, one contains the other
 // ("FINISH neural networks ch 1" vs "neural networks ch 1"), or they share most words.
+// Words that matter for "same card": drops time text like "12 00 1 50pm" / "4pm" / "am",
+// so moving a time out of the description (into the time field) doesn't split a card in two.
+function coreWords(key: string): Set<string> {
+  return new Set(key.split(' ').filter(w => w && !/^\d+(am|pm)?$/.test(w) && w !== 'am' && w !== 'pm'))
+}
+
 export function descSimilar(a: string, b: string): boolean {
   if (a === b) return true
   if (!a || !b) return false
-  const ta = new Set(a.split(' '))
-  const tb = new Set(b.split(' '))
+  const ta = coreWords(a)
+  const tb = coreWords(b)
+  if (ta.size === 0 || tb.size === 0) return ta.size === tb.size
   let shared = 0
   for (const w of ta) if (tb.has(w)) shared++
   if (shared === Math.min(ta.size, tb.size)) return true // every word of one appears in the other
@@ -77,5 +84,16 @@ export function findCardStyle(styles: CardStyle[], title: string, description: s
   const titleKey = normalizeText(title)
   const descKey = normalizeText(description)
   const sameTitle = styles.filter(s => s.title_key === titleKey)
-  return sameTitle.find(s => s.desc_key === descKey) ?? sameTitle.find(s => descSimilar(s.desc_key, descKey))
+  // Exact key first; otherwise the most recently changed same-card row wins
+  return sameTitle.find(s => s.desc_key === descKey)
+    ?? sameTitle
+      .filter(s => descSimilar(s.desc_key, descKey))
+      .sort((x, y) => y.updated_at.localeCompare(x.updated_at))[0]
+}
+
+// Every saved look that belongs to the same card (same title, near-identical description)
+export function sameCardStyles(styles: CardStyle[], title: string, description: string | null): CardStyle[] {
+  const titleKey = normalizeText(title)
+  const descKey = normalizeText(description)
+  return styles.filter(s => s.title_key === titleKey && descSimilar(s.desc_key, descKey))
 }
