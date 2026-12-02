@@ -130,7 +130,9 @@ html[data-season="autumn"] {
 }
 
 html[data-season="autumn"] .seasonal-heading,
-html[data-season="autumn"] .logo-or {
+html[data-season="autumn"] .logo-or,
+html[data-season="winter"] .seasonal-heading,
+html[data-season="winter"] .logo-or {
   font-family: var(--font-autumn), serif;
   font-weight: 700;
   letter-spacing: 0.02em;
@@ -165,6 +167,48 @@ html[data-season="winter"] { --frame: #27363F; --parchment-top: #FAFBFC; --parch
 }
 :is(html[data-season="autumn"], html[data-season="winter"]) .seasonal-panel {
   background-image: linear-gradient(to bottom, var(--parchment-top), color-mix(in srgb, var(--frame) 7%, var(--parchment-base)));
+}
+
+/* Winter identities: Rihamie → mulled wine #7A1F3D, Omarie → evergreen #2E5E4E (each pinned at shade 500) */
+html[data-season="winter"] {
+  --color-rose-50: oklch(97.5% 0.015 5.2);
+  --color-rose-100: oklch(94.5% 0.028 5.2);
+  --color-rose-200: oklch(86.0% 0.057 5.2);
+  --color-rose-300: oklch(64.0% 0.108 5.2);
+  --color-rose-400: oklch(53.0% 0.120 5.2);
+  --color-rose-500: oklch(39.6% 0.127 5.2);
+  --color-rose-600: oklch(34.6% 0.120 5.2);
+  --color-rose-700: oklch(30.6% 0.111 5.2);
+  --color-rose-800: oklch(26.6% 0.099 5.2);
+  --color-rose-900: oklch(22.6% 0.086 5.2);
+  --color-rose-950: oklch(17.6% 0.070 5.2);
+  --color-sky-50: oklch(97.5% 0.007 169.6);
+  --color-sky-100: oklch(94.5% 0.013 169.6);
+  --color-sky-200: oklch(86.0% 0.027 169.6);
+  --color-sky-300: oklch(64.0% 0.050 169.6);
+  --color-sky-400: oklch(53.0% 0.056 169.6);
+  --color-sky-500: oklch(44.3% 0.059 169.6);
+  --color-sky-600: oklch(39.3% 0.056 169.6);
+  --color-sky-700: oklch(35.3% 0.052 169.6);
+  --color-sky-800: oklch(31.3% 0.046 169.6);
+  --color-sky-900: oklch(27.3% 0.040 169.6);
+  --color-sky-950: oklch(22.3% 0.033 169.6);
+}
+
+/* Winter "day" sky behind the landing card (awake) and "night" navy sky when asleep */
+html[data-season="winter"] .seasonal-backdrop {
+  background: linear-gradient(to bottom, #fbfbfc, #eef2f5 70%);
+}
+html[data-season="winter"] .seasonal-night {
+  background-image: radial-gradient(ellipse at 30% 0%, #1d4a5c 0%, transparent 60%), linear-gradient(to bottom, #0f2c3b, #133b4d 70%, #18485a);
+}
+
+@keyframes snow-fall {
+  0%   { transform: translate(0, -5vh); opacity: 0; }
+  10%  { opacity: 1; }
+  50%  { transform: translate(var(--drift, 20px), 50vh); }
+  90%  { opacity: 1; }
+  100% { transform: translate(0, 105vh); opacity: 0; }
 }
 
 @keyframes leaf-fall {

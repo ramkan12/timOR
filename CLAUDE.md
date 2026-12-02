@@ -170,10 +170,14 @@ When **both** users' `sleep_status` is true, the "Who are you?" screen (`Identit
   - `ProgressBar`'s fill becomes a pumpkin: orange ribbed skin plus a CSS stem and leaf riding the leading edge (emerald still wins at the goal), with a 🥧 goal marker.
   - The empty list reads "Grab a latte and add a task 🍂".
 
-### Seasonal theme: Winter frame (Dec 1 – Mar 20)
-- `detectSeason` returns `'winter'` from Dec 1 to Mar 20 (preview with `?season=winter`). The winter *card colors* still start Dec 21.
-- It reuses the autumn frame styling through CSS variables in `globals.css` (`--frame`, `--parchment-top`, `--parchment-base`, `--glow`). The frame color is **Pine #27363F** instead of Spiced Maroon, with cool parchment panels and slate glows.
-- It has no other decorations or font changes, and the identity colors stay rose/sky.
+### Seasonal theme: Winter (Dec 1 – Mar 20)
+- `detectSeason` returns `'winter'` from Dec 1 to Mar 20 (preview with `?season=winter`); `isWinter()` gates decorations. The winter *card colors* still start Dec 21.
+- **Identities:** rose remaps to **mulled wine #7A1F3D** (Rihamie) and sky to **evergreen #2E5E4E** (Omarie), each pinned at shade 500.
+- **Font:** Cinzel logo, shared with autumn (`seasonal-heading` + `logo-or`). The heart becomes ❄️.
+- **Scene (`WinterDecor`):** glittery pastel snow hills (SVG gradients plus a glitter dot pattern), glitter and line-drawn pines, and falling snow (`snow-fall` keyframes, per-flake `--drift`).
+  - **Day** (white sky) while awake.
+  - **Night** while asleep: a navy sky via `.seasonal-night` on sleeping panels and on the both-asleep landing, moonlit hills, white snow and the existing stars.
+- **Frame:** the dashboard keeps the Pine #27363F frame (`--frame` CSS variables shared with autumn). The awake landing backdrop is a light snowy sky.
 
 ### Seasonal theme (Halloween)
 - **When:** all of October, automatically (`detectSeason` in `lib/season.ts`). `app/page.tsx` calls `applySeason` in its hydration effect before the first render, which stamps `<html data-season="halloween">`. Preview any time with `?season=halloween`, or force it off with `?season=off`; the choice sticks for the tab via sessionStorage.

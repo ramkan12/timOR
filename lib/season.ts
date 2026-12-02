@@ -69,3 +69,7 @@ export function paletteSeasonForDate(dateStr: string): PaletteSeason {
 export function isAutumn(): boolean {
   return typeof document !== 'undefined' && document.documentElement.dataset.season === 'autumn'
 }
+
+export function isWinter(): boolean {
+  return typeof document !== 'undefined' && document.documentElement.dataset.season === 'winter'
+}

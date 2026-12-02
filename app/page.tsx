@@ -6,9 +6,10 @@ import { Bot, CodeXml, Heart, LogOut, Moon, type LucideIcon } from 'lucide-react
 import { format } from 'date-fns'
 import { User, UserId } from '@/types'
 import { todayString } from '@/lib/utils'
-import { applySeason, detectSeason, isAutumn, isHalloween } from '@/lib/season'
+import { applySeason, detectSeason, isAutumn, isHalloween, isWinter } from '@/lib/season'
 import HalloweenDecor, { CornerWebs } from '@/components/HalloweenDecor'
 import AutumnDecor, { LeafWreath } from '@/components/AutumnDecor'
+import WinterDecor from '@/components/WinterDecor'
 import { STARS_STYLE } from '@/lib/nightSky'
 import UserPanel from '@/components/UserPanel'
 import SleepBar, { SleepPill, useSleepUsers } from '@/components/SleepBar'
@@ -40,7 +41,7 @@ function IdentityModal({ onSelect, users, now, onToggle }: IdentityModalProps) {
   ]
 
   return (
-    <div className={`fixed inset-0 z-50 overflow-y-auto bg-gradient-to-br ${asleep ? 'from-rose-950 via-indigo-950 to-sky-950' : 'seasonal-backdrop from-rose-50 via-stone-50 to-sky-50'}`}>
+    <div className={`fixed inset-0 z-50 overflow-y-auto bg-gradient-to-br ${asleep ? 'seasonal-night from-rose-950 via-indigo-950 to-sky-950' : 'seasonal-backdrop from-rose-50 via-stone-50 to-sky-50'}`}>
       {/* Drifting color blobs + faint dot texture (+ stars at night) */}
       <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
         <div className={`landing-blob absolute -top-32 -left-24 h-96 w-96 rounded-full blur-3xl animate-[blob-float_18s_ease-in-out_infinite] ${asleep ? 'bg-rose-500/15' : 'bg-rose-200/50'}`} />
@@ -52,6 +53,7 @@ function IdentityModal({ onSelect, users, now, onToggle }: IdentityModalProps) {
       </div>
       <HalloweenDecor variant="landing" isSleeping={asleep} />
       <AutumnDecor variant="landing" isSleeping={asleep} />
+      <WinterDecor variant="landing" isSleeping={asleep} />
 
       <div className="relative flex min-h-full items-center justify-center px-4 py-10">
         <div className={`landing-card relative w-full max-w-md rounded-3xl px-6 py-10 sm:px-10 text-center shadow-2xl ring-1 backdrop-blur-xl transition-colors duration-700 animate-[rise-in_0.6s_ease-out] ${asleep ? 'bg-slate-900/55 shadow-black/40 ring-white/10' : 'bg-white/70 shadow-stone-300/40 ring-white/80'}`}>
@@ -61,6 +63,8 @@ function IdentityModal({ onSelect, users, now, onToggle }: IdentityModalProps) {
             <div className="flex items-center justify-center text-rose-400">
               {isHalloween()
                 ? <span className="text-3xl leading-none animate-[heartbeat_2.4s_ease-in-out_infinite] drop-shadow-[0_4px_10px_rgba(249,115,22,0.45)]">🎃</span>
+                : isWinter()
+                ? <span className="text-3xl leading-none animate-[heartbeat_2.4s_ease-in-out_infinite] drop-shadow-[0_2px_8px_rgba(56,189,248,0.45)]">❄️</span>
                 : isAutumn()
                 ? <span className="text-3xl leading-none animate-[heartbeat_2.4s_ease-in-out_infinite] drop-shadow-[0_4px_10px_rgba(234,88,12,0.4)]">🍂</span>
                 : asleep
@@ -155,6 +159,8 @@ export default function Home() {
             ? <span className="text-xl leading-none">🎃</span>
             : isAutumn()
             ? <span className="text-xl leading-none">🍂</span>
+            : isWinter()
+            ? <span className="text-xl leading-none">❄️</span>
             : <Heart size={22} className="text-rose-400" fill="currentColor" />}
           <div className="flex items-center gap-0.5">
             <span className="seasonal-heading text-xl font-bold text-stone-700 tracking-tight">tim</span>

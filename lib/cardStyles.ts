@@ -123,13 +123,18 @@ export function getCardLook(look: CardLookChoice | CardStyle | undefined, isSlee
   const washPct = Math.min(80, Math.round(26 + Math.max(0, lum - 0.45) * 110)) // ~26% dark/mid → ~80% very pale
   const base = isSleeping ? 'rgb(15 23 42)' : 'white'
   const stripe = pale ? `color-mix(in srgb, ${color.hex} 75%, black)` : color.hex
+  const edge = pale
+    ? `color-mix(in srgb, ${color.hex} 55%, rgb(168 162 158))`
+    : `color-mix(in srgb, ${color.hex} 40%, ${isSleeping ? 'rgb(51 65 85)' : 'white'})`
   return {
     className: 'border-l-4',
+    // Separate per-side colors (not the borderColor shorthand) so React doesn't warn about
+    // mixing shorthand + longhand on re-render
     style: {
       backgroundColor: `color-mix(in srgb, ${color.hex} ${isSleeping ? Math.min(washPct + 12, 55) : washPct}%, ${base})`,
-      borderColor: pale
-        ? `color-mix(in srgb, ${color.hex} 55%, rgb(168 162 158))`
-        : `color-mix(in srgb, ${color.hex} 40%, ${isSleeping ? 'rgb(51 65 85)' : 'white'})`,
+      borderTopColor: edge,
+      borderRightColor: edge,
+      borderBottomColor: edge,
       borderLeftColor: stripe,
     },
   }

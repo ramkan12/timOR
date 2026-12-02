@@ -16,6 +16,7 @@ import WorkHistoryModal from './WorkHistoryModal'
 import { isAutumn, isHalloween, paletteSeasonForDate } from '@/lib/season'
 import HalloweenDecor from './HalloweenDecor'
 import AutumnDecor from './AutumnDecor'
+import WinterDecor from './WinterDecor'
 import { STARS_STYLE } from '@/lib/nightSky'
 import CalendarModal from './CalendarModal'
 import NoteWidget from './NoteWidget'
@@ -65,8 +66,8 @@ export default function UserPanel({ panelUserId, currentUser, selectedDate, onDa
 
   const panelBg = isSleeping
     ? isRiham
-      ? 'from-slate-950 via-indigo-950 to-rose-950'
-      : 'from-slate-950 via-indigo-950 to-sky-950'
+      ? 'seasonal-night from-slate-950 via-indigo-950 to-rose-950'
+      : 'seasonal-night from-slate-950 via-indigo-950 to-sky-950'
     : isRiham
       ? 'seasonal-panel from-rose-50 to-white'
       : 'seasonal-panel from-sky-50 to-white'
@@ -398,6 +399,7 @@ export default function UserPanel({ panelUserId, currentUser, selectedDate, onDa
       {/* Seasonal decorations (bats, ghosts, cobwebs) — renders nothing out of season */}
       <HalloweenDecor variant="panel" isSleeping={isSleeping} />
       <AutumnDecor variant="panel" isSleeping={isSleeping} />
+      <WinterDecor variant="panel" isSleeping={isSleeping} />
 
       {/* Panel header */}
       <div className={`relative z-10 px-5 pt-5 pb-4 border-b space-y-3 ${isSleeping ? 'border-slate-700/50' : 'border-stone-100'}`}>
