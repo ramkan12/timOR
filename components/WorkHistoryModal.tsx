@@ -23,12 +23,15 @@ interface Row {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
-// Timeline ticks, in hours after the 6 AM day start
-const TICKS = [{ h: 3, label: '9a' }, { h: 6, label: '12p' }, { h: 9, label: '3p' }, { h: 12, label: '6p' }, { h: 15, label: '9p' }, { h: 18, label: '12a' }]
+const HOUR_MS = 60 * 60 * 1000
+// Rounds down to the top of the local hour (DST-safe)
+const floorHour = (ms: number) => { const d = new Date(ms); d.setMinutes(0, 0, 0); return d.getTime() }
+// "12pm", "9am"
+const hourLabel = (ms: number) => format(ms, 'h') + (format(ms, 'a') === 'AM' ? 'am' : 'pm')
 
 const durationLabel = (seconds: number) => minutesToDisplay(Math.max(1, Math.round(seconds / 60)))
 
-// Shows each timed session for one task: a 6 AM → 6 AM day timeline plus a list.
+// Shows each timed session for one task: a timeline zoomed to the worked hours plus a list.
 // Read-only; sessions are recorded by logWorkSession whenever a timer stops.
 export default function WorkHistoryModal({ task, isSleeping, onClose }: Props) {
   const [sessions, setSessions] = useState<WorkSession[] | null>(null)
@@ -61,9 +64,25 @@ export default function WorkHistoryModal({ task, isSleeping, onClose }: Props) {
 
   const dayEnd = endOfDayMs(task.date)
   const dayStart = dayEnd - DAY_MS
-  const pct = (ms: number) => Math.min(100, Math.max(0, ((ms - dayStart) / DAY_MS) * 100))
   // Scheduled slot, drawn as a dashed outline behind the actual sessions
   const plan = task.start_time && task.end_time ? slotOnDate(task.date, task.start_time, task.end_time) : null
+
+  // Timeline zooms to the worked hours: first start's hour → the hour after the last end
+  // (9:59 PM → 10p, exactly 10:00 PM → 11p), kept inside the 6 AM → 6 AM day.
+  const starts = rows.map(r => r.start).concat(plan ? [plan.startMs] : [])
+  const ends = rows.map(r => r.end).concat(plan ? [plan.endMs] : [])
+  let rangeStart = starts.length ? Math.max(dayStart, floorHour(Math.min(...starts))) : dayStart
+  let rangeEnd = ends.length ? Math.min(dayEnd, floorHour(Math.max(...ends)) + HOUR_MS) : dayEnd
+  if (rangeEnd <= rangeStart) { rangeStart = Math.min(rangeStart, dayEnd - HOUR_MS); rangeEnd = rangeStart + HOUR_MS }
+  const rangeMs = rangeEnd - rangeStart
+  const pct = (ms: number) => Math.min(100, Math.max(0, ((ms - rangeStart) / rangeMs) * 100))
+  const spanHours = Math.round(rangeMs / HOUR_MS)
+  // A gridline every hour. Labels: every hour for 6h or less; otherwise both ends plus the
+  // clock hours divisible by 3 (12p, 3p, 6p, 9p, 12a…) that are at least 2h from either end.
+  const hours = Array.from({ length: spanHours + 1 }, (_, h) => rangeStart + h * HOUR_MS)
+  const isLabeled = (i: number) =>
+    spanHours <= 6 || i === 0 || i === spanHours ||
+    (new Date(hours[i]).getHours() % 3 === 0 && i >= 2 && spanHours - i >= 2)
 
   const isRiham = task.user_id === 'riham'
   const blockColor = isRiham ? 'bg-rose-400' : 'bg-sky-500'
@@ -109,11 +128,11 @@ export default function WorkHistoryModal({ task, isSleeping, onClose }: Props) {
                 <p className={`-mt-2 text-xs ${muted}`}>Planned: {formatTimeRange(task.start_time!, task.end_time!)}</p>
               )}
 
-              {/* Day timeline, 6 AM → 6 AM */}
-              <div>
-                <div className={`relative h-4 rounded-full overflow-hidden ${isSleeping ? 'bg-slate-700' : 'bg-stone-100'}`}>
-                  {TICKS.map(t => (
-                    <span key={t.h} className={`absolute inset-y-0 w-px ${isSleeping ? 'bg-slate-600' : 'bg-stone-200'}`} style={{ left: `${(t.h / 24) * 100}%` }} />
+              {/* Timeline, zoomed to the worked hours. px-3 leaves room to center the edge labels. */}
+              <div className="px-3">
+                <div className={`relative h-5 rounded-md overflow-hidden ${isSleeping ? 'bg-slate-700' : 'bg-stone-100'}`}>
+                  {hours.slice(1, -1).map(t => (
+                    <span key={t} className={`absolute inset-y-0 w-px ${isSleeping ? 'bg-slate-600' : 'bg-stone-300'}`} style={{ left: `${pct(t)}%` }} />
                   ))}
                   {plan && (
                     <span
@@ -135,11 +154,24 @@ export default function WorkHistoryModal({ task, isSleeping, onClose }: Props) {
                       }}
                     />
                   ))}
+                  {/* Hour lines drawn over the blocks too, so the hours stay readable inside a session */}
+                  {hours.slice(1, -1).map(t => (
+                    <span key={`over-${t}`} className="pointer-events-none absolute inset-y-0 w-px bg-white/35" style={{ left: `${pct(t)}%` }} />
+                  ))}
                 </div>
-                <div className={`relative mt-1 h-3 text-[10px] ${faint}`}>
-                  <span className="absolute left-0">6a</span>
-                  {TICKS.map(t => (
-                    <span key={t.h} className="absolute -translate-x-1/2" style={{ left: `${(t.h / 24) * 100}%` }}>{t.label}</span>
+                {/* Tick marks under the bar, one per hour */}
+                <div className="relative h-1.5">
+                  {hours.map((t, i) => (
+                    <span
+                      key={t}
+                      className={`absolute top-0 w-px -translate-x-1/2 ${isLabeled(i) ? `h-1.5 ${isSleeping ? 'bg-slate-400' : 'bg-stone-400'}` : `h-1 ${isSleeping ? 'bg-slate-600' : 'bg-stone-300'}`}`}
+                      style={{ left: `${pct(t)}%` }}
+                    />
+                  ))}
+                </div>
+                <div className={`relative h-4 text-[11px] font-medium tabular-nums ${muted}`}>
+                  {hours.map((t, i) => isLabeled(i) && (
+                    <span key={t} className="absolute top-0 -translate-x-1/2 whitespace-nowrap" style={{ left: `${pct(t)}%` }}>{hourLabel(t)}</span>
                   ))}
                 </div>
               </div>

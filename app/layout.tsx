@@ -22,7 +22,7 @@ const spooky = Henny_Penny({
 // Autumn logo font (Cinzel — free lookalike of the Gilmore Girls title font) — only applied while html[data-season="autumn"] (see globals.css)
 const autumn = Cinzel({
   variable: "--font-autumn",
-  weight: ["600", "700"],
+  weight: "700",
   subsets: ["latin"],
 });
 
