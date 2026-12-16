@@ -154,7 +154,13 @@ Max note length is 80 characters (enforced in `NoteWidget`).
 ### Work History
 - Every timer run of **60s or more** is stored in `work_sessions` (`task_id`, `user_id`, `started_at`, `ended_at`, `seconds`; cascades on task delete). It's written by `logWorkSession` (`lib/workSessions.ts`), which is called from all 5 stop paths: TaskCard `stopTimer`; UserPanel `handleStartTimer` (stopping others), `handleMarkDone`, `handleStopStale`, and the on-mount stale cleanup (capped at `endOfDayMs`).
 - **Marked done without a timer** (`actual_seconds === 0`): `logMarkedDone` stores a `kind: 'marked_done'` row spanning the estimate and ending when it was marked done. It's shown striped, and `clearMarkedDone` removes it on un-mark.
-- `WorkHistoryModal` shows a 6 AM→6 AM day timeline plus a session list and total, with a live "running" session.
+- **No duplicates:** `logWorkSession` skips a run already logged (same `task_id` + `started_at`, kind `timer`) and `logMarkedDone` skips if a marked-done row exists. Stop paths clear `timer_started_at` **before** logging, so the 3s poll can't bring back a "running" card that gets stopped twice. The modal also hides old duplicate rows.
+- `WorkHistoryModal` shows a timeline zoomed to the worked hours (first start's hour → the hour after the last end, within 6 AM→6 AM) plus a session list and total, with a live "running" session.
+- **Editing (owner only, `canEdit`):** click a timeline block or list row to open an inline editor. Every edit also changes `tasks.actual_seconds` by the same amount, read fresh from the DB:
+  - **Timer chunk:** change start/end (`updateWorkSession`) or delete it (`deleteWorkSession`).
+  - **Running chunk:** "Stop at" (`stopTimerAt`, a conditional update matched on `timer_started_at`).
+  - **Marked-done chunk:** saving times converts it to `kind: 'timer'` and adds that tracked time. These can't be deleted.
+  - Times map onto the chunk's 6 AM→6 AM work day (`timeOnWorkDay`), and edits can't overlap other chunks or be in the future. `onChanged` bumps UserPanel's `fetchKey`.
 - **Opened from:**
   - the owner's ⋯ menu ("Work History")
   - a history button on the owner's completed and past-day cards

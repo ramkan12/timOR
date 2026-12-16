@@ -1,20 +1,24 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { History, X } from 'lucide-react'
+import { History, Pencil, X } from 'lucide-react'
 import { format } from 'date-fns'
 import { supabase } from '@/lib/supabase'
 import { Task, WorkSession } from '@/types'
 import { endOfDayMs, formatTimeRange, minutesToDisplay, slotOnDate } from '@/lib/utils'
-import { MIN_SESSION_SECONDS } from '@/lib/workSessions'
+import { MIN_SESSION_SECONDS, deleteWorkSession, stopTimerAt, updateWorkSession } from '@/lib/workSessions'
 
 interface Props {
   task: Task
   isSleeping: boolean
+  canEdit?: boolean      // owner only: chunks can be adjusted or deleted
+  onChanged?: () => void // tracked time changed; parent refetches
   onClose: () => void
 }
 
 interface Row {
+  key: string
+  session: WorkSession | null // null = the live running chunk
   start: number
   end: number
   seconds: number
@@ -29,18 +33,37 @@ const floorHour = (ms: number) => { const d = new Date(ms); d.setMinutes(0, 0, 0
 // "12pm", "9am"
 const hourLabel = (ms: number) => format(ms, 'h') + (format(ms, 'a') === 'AM' ? 'am' : 'pm')
 
+// A clock time ("HH:mm") on the 6 AM → 6 AM work day containing anchorMs (before 6 AM = next morning)
+function timeOnWorkDay(anchorMs: number, hhmm: string): number {
+  const day = new Date(anchorMs)
+  if (day.getHours() < 6) day.setDate(day.getDate() - 1)
+  const [h, m] = hhmm.split(':').map(Number)
+  const d = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m, 0, 0)
+  if (h < 6) d.setDate(d.getDate() + 1)
+  return d.getTime()
+}
+
 const durationLabel = (seconds: number) => minutesToDisplay(Math.max(1, Math.round(seconds / 60)))
 
 // Shows each timed session for one task: a timeline zoomed to the worked hours plus a list.
-// Read-only; sessions are recorded by logWorkSession whenever a timer stops.
-export default function WorkHistoryModal({ task, isSleeping, onClose }: Props) {
+// Sessions are recorded by logWorkSession whenever a timer stops. The owner can click a chunk
+// to adjust its times, delete it, or stop a running timer at an earlier time.
+export default function WorkHistoryModal({ task, isSleeping, canEdit = false, onChanged, onClose }: Props) {
   const [sessions, setSessions] = useState<WorkSession[] | null>(null)
   const [now, setNow] = useState(Date.now())
+  const [reloadKey, setReloadKey] = useState(0)
+  // Inline editor state
+  const [editingKey, setEditingKey] = useState<string | null>(null)
+  const [startStr, setStartStr] = useState('')
+  const [endStr, setEndStr] = useState('')
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [editError, setEditError] = useState<string | null>(null)
 
   useEffect(() => {
     supabase.from('work_sessions').select('*').eq('task_id', task.id).order('started_at', { ascending: true })
       .then(({ data }) => setSessions((data as WorkSession[] | null) ?? []))
-  }, [task.id])
+  }, [task.id, reloadKey])
 
   useEffect(() => {
     if (!task.timer_started_at) return
@@ -48,7 +71,17 @@ export default function WorkHistoryModal({ task, isSleeping, onClose }: Props) {
     return () => clearInterval(t)
   }, [task.timer_started_at])
 
-  const rows: Row[] = (sessions ?? []).map(s => ({
+  // Older duplicate logs of the same run (same kind + start) are shown once
+  const seen = new Set<string>()
+  const uniqueSessions = (sessions ?? []).filter(s => {
+    const k = `${s.kind}|${new Date(s.started_at).getTime()}`
+    if (seen.has(k)) return false
+    seen.add(k)
+    return true
+  })
+  const rows: Row[] = uniqueSessions.map(s => ({
+    key: s.id,
+    session: s,
     start: new Date(s.started_at).getTime(),
     end: new Date(s.ended_at).getTime(),
     seconds: s.seconds,
@@ -58,7 +91,7 @@ export default function WorkHistoryModal({ task, isSleeping, onClose }: Props) {
   if (task.timer_started_at) {
     const start = new Date(task.timer_started_at).getTime()
     const seconds = Math.floor((now - start) / 1000)
-    if (seconds >= MIN_SESSION_SECONDS) rows.push({ start, end: now, seconds, running: true, markedDone: false })
+    if (seconds >= MIN_SESSION_SECONDS) rows.push({ key: 'running', session: null, start, end: now, seconds, running: true, markedDone: false })
   }
   const totalSeconds = rows.reduce((sum, r) => sum + r.seconds, 0)
 
@@ -83,6 +116,63 @@ export default function WorkHistoryModal({ task, isSleeping, onClose }: Props) {
   const isLabeled = (i: number) =>
     spanHours <= 6 || i === 0 || i === spanHours ||
     (new Date(hours[i]).getHours() % 3 === 0 && i >= 2 && spanHours - i >= 2)
+
+  const editingRow = rows.find(r => r.key === editingKey) ?? null
+
+  function openEditor(r: Row) {
+    if (!canEdit) return
+    if (editingKey === r.key) { closeEditor(); return }
+    setEditingKey(r.key)
+    setStartStr(format(r.start, 'HH:mm'))
+    setEndStr(format(r.running ? Date.now() : r.end, 'HH:mm'))
+    setConfirmDelete(false)
+    setEditError(null)
+  }
+  function closeEditor() {
+    setEditingKey(null)
+    setConfirmDelete(false)
+    setEditError(null)
+  }
+
+  // Unchanged fields keep their exact (to-the-second) time
+  function editedRange(r: Row) {
+    const startMs = startStr === format(r.start, 'HH:mm') ? r.start : timeOnWorkDay(r.start, startStr)
+    const endMs = !r.running && endStr === format(r.end, 'HH:mm') ? r.end : timeOnWorkDay(r.start, endStr)
+    return { startMs, endMs }
+  }
+
+  function validate(r: Row, startMs: number, endMs: number): string | null {
+    if (!startStr || !endStr) return 'Pick both times.'
+    if (endMs <= startMs) return r.running ? 'Stop time must be after it started.' : 'End must be after start.'
+    if (!r.running && endMs - startMs < MIN_SESSION_SECONDS * 1000) return 'A chunk must be at least 1 minute.'
+    if (endMs > Date.now() + 60_000) return 'That time hasn\'t happened yet.'
+    const clash = rows.find(o => o.key !== r.key && startMs < o.end && endMs > o.start)
+    if (clash) return `Overlaps ${format(clash.start, 'h:mm a')} – ${clash.running ? 'now' : format(clash.end, 'h:mm a')}.`
+    return null
+  }
+
+  async function runEdit(action: () => Promise<void>) {
+    setSaving(true)
+    setEditError(null)
+    try {
+      await action()
+      closeEditor()
+      setReloadKey(k => k + 1)
+      onChanged?.()
+    } catch {
+      setEditError('Couldn\'t save. Try again.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  function handleSave(r: Row) {
+    const { startMs, endMs } = editedRange(r)
+    const err = validate(r, startMs, endMs)
+    if (err) { setEditError(err); return }
+    if (r.running) return runEdit(() => stopTimerAt(task, Math.min(endMs, Date.now())))
+    if (r.session) return runEdit(() => updateWorkSession(r.session!, startMs, endMs))
+  }
 
   const isRiham = task.user_id === 'riham'
   const blockColor = isRiham ? 'bg-rose-400' : 'bg-sky-500'
@@ -141,11 +231,12 @@ export default function WorkHistoryModal({ task, isSleeping, onClose }: Props) {
                       style={{ left: `${pct(plan.startMs)}%`, width: `max(4px, ${pct(plan.endMs) - pct(plan.startMs)}%)` }}
                     />
                   )}
-                  {rows.map((r, i) => (
+                  {rows.map(r => (
                     <span
-                      key={i}
-                      title={`${format(r.start, 'h:mm a')} – ${r.running ? 'now' : format(r.end, 'h:mm a')}`}
-                      className={`absolute inset-y-0 rounded-sm ${blockColor} ${r.running ? 'animate-pulse' : ''} ${r.markedDone ? 'opacity-45' : ''}`}
+                      key={r.key}
+                      title={`${format(r.start, 'h:mm a')} – ${r.running ? 'now' : format(r.end, 'h:mm a')}${canEdit ? ' · click to edit' : ''}`}
+                      onClick={() => openEditor(r)}
+                      className={`absolute inset-y-0 rounded-sm ${blockColor} ${r.running ? 'animate-pulse' : ''} ${r.markedDone ? 'opacity-45' : ''} ${canEdit ? 'cursor-pointer hover:brightness-110' : ''} ${editingKey === r.key ? `ring-2 ring-inset ${isSleeping ? 'ring-white/80' : 'ring-stone-800/60'}` : ''}`}
                       style={{
                         left: `${pct(r.start)}%`,
                         width: `max(3px, ${pct(r.end) - pct(r.start)}%)`,
@@ -178,20 +269,80 @@ export default function WorkHistoryModal({ task, isSleeping, onClose }: Props) {
 
               {/* Session list */}
               <ul className={`divide-y ${isSleeping ? 'divide-slate-700' : 'divide-stone-100'}`}>
-                {rows.map((r, i) => (
-                  <li key={i} className="flex items-center justify-between py-2 text-sm">
-                    <span className="flex items-center gap-2">
-                      <span className={`h-2 w-2 rounded-full ${blockColor} ${r.markedDone ? 'opacity-45' : ''}`} />
-                      {format(r.start, 'h:mm a')} – {r.running ? 'now' : format(r.end, 'h:mm a')}
-                    </span>
-                    <span className={`tabular-nums ${muted}`}>
-                      {durationLabel(r.seconds)}{r.running ? ' · running' : r.markedDone ? ' · marked done' : ''}
-                    </span>
+                {rows.map(r => (
+                  <li key={r.key} className="py-2 text-sm">
+                    <div
+                      onClick={() => openEditor(r)}
+                      className={`group flex items-center justify-between gap-2 ${canEdit ? `cursor-pointer -mx-2 px-2 py-0.5 rounded-lg ${isSleeping ? 'hover:bg-slate-800' : 'hover:bg-stone-50'}` : ''}`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <span className={`h-2 w-2 rounded-full ${blockColor} ${r.markedDone ? 'opacity-45' : ''}`} />
+                        {format(r.start, 'h:mm a')} – {r.running ? 'now' : format(r.end, 'h:mm a')}
+                      </span>
+                      <span className={`flex items-center gap-2 tabular-nums ${muted}`}>
+                        {durationLabel(r.seconds)}{r.running ? ' · running' : r.markedDone ? ' · marked done' : ''}
+                        {canEdit && <Pencil size={12} className={`${editingKey === r.key ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'} transition-opacity`} />}
+                      </span>
+                    </div>
+
+                    {editingRow && editingKey === r.key && (() => {
+                      const { startMs, endMs } = editedRange(r)
+                      const previewSecs = Math.round((endMs - startMs) / 1000)
+                      const field = `rounded-lg border px-2 py-1 text-sm tabular-nums ${isSleeping ? 'bg-slate-800 border-slate-600 text-slate-100 [color-scheme:dark]' : 'bg-white border-stone-200 text-stone-800'}`
+                      const btn = 'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50'
+                      const primary = isRiham ? 'bg-rose-400 hover:bg-rose-500 text-white' : 'bg-sky-500 hover:bg-sky-600 text-white'
+                      const ghost = isSleeping ? 'text-slate-300 hover:bg-slate-700' : 'text-stone-600 hover:bg-stone-100'
+                      return (
+                        <div className={`mt-2 rounded-xl border p-3 space-y-3 ${isSleeping ? 'border-slate-700 bg-slate-800/60' : 'border-stone-200 bg-stone-50'}`} onClick={e => e.stopPropagation()}>
+                          {r.running ? (
+                            <p className={`text-xs ${muted}`}>Left it running? Pick when you actually stopped and the timer stops there.</p>
+                          ) : r.markedDone ? (
+                            <p className={`text-xs ${muted}`}>Set the real times and this becomes tracked time instead of the estimate.</p>
+                          ) : null}
+                          <div className="flex flex-wrap items-center gap-3">
+                            {r.running ? (
+                              <span className={`text-sm ${muted}`}>Started {format(r.start, 'h:mm a')}</span>
+                            ) : (
+                              <label className={`flex items-center gap-1.5 text-xs ${muted}`}>
+                                Start
+                                <input type="time" value={startStr} onChange={e => { setStartStr(e.target.value); setEditError(null) }} className={field} />
+                              </label>
+                            )}
+                            <label className={`flex items-center gap-1.5 text-xs ${muted}`}>
+                              {r.running ? 'Stop at' : 'End'}
+                              <input type="time" value={endStr} onChange={e => { setEndStr(e.target.value); setEditError(null) }} className={field} />
+                            </label>
+                            {startStr && endStr && previewSecs > 0 && (
+                              <span className={`text-xs tabular-nums ${muted}`}>= {durationLabel(previewSecs)}</span>
+                            )}
+                          </div>
+                          {editError && <p className="text-xs text-red-500">{editError}</p>}
+                          {confirmDelete ? (
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs">Delete this chunk? Its {durationLabel(r.seconds)} comes off the task.</span>
+                              <button disabled={saving} onClick={() => runEdit(() => deleteWorkSession(r.session!))} className={`${btn} bg-red-500 hover:bg-red-600 text-white`}>Yes</button>
+                              <button disabled={saving} onClick={() => setConfirmDelete(false)} className={`${btn} ${ghost}`}>No</button>
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-2">
+                              <button disabled={saving} onClick={() => handleSave(r)} className={`${btn} ${primary}`}>
+                                {saving ? 'Saving…' : r.running ? 'Stop timer here' : 'Save'}
+                              </button>
+                              <button disabled={saving} onClick={closeEditor} className={`${btn} ${ghost}`}>Cancel</button>
+                              {!r.running && !r.markedDone && (
+                                <button disabled={saving} onClick={() => setConfirmDelete(true)} className={`${btn} ml-auto text-red-500 ${isSleeping ? 'hover:bg-slate-700' : 'hover:bg-red-50'}`}>Delete</button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })()}
                   </li>
                 ))}
               </ul>
               <p className={`text-xs ${faint}`}>
                 Timer runs under a minute aren&apos;t counted.
+                {canEdit && ' Click a chunk to adjust or delete it.'}
                 {plan && ' Dashed outline = planned time.'}
                 {rows.some(r => r.markedDone) && (plan
                   ? ' Striped = marked done without a timer (placed in its planned time).'

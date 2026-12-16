@@ -82,11 +82,12 @@ export default function TaskCard({ task, currentUser, isReadOnly, isSleeping, on
       timer_started_at: null,
     }
     onUpdate(updated)
-    await logWorkSession(task)
+    // Clear the timer first, then log: keeps the window where polling can show it running again tiny
     await supabase.from('tasks').update({
       actual_seconds: updated.actual_seconds,
       timer_started_at: null,
     }).eq('id', task.id)
+    await logWorkSession(task)
   }
 
   function markDone() {

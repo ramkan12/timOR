@@ -325,10 +325,11 @@ export default function UserPanel({ panelUserId, currentUser, selectedDate, onDa
       const completedCount = tasks.filter(t => t.is_complete && t.id !== task.id).length
       const updated: Task = { ...task, is_complete: true, timer_started_at: null, actual_seconds: task.actual_seconds + extraSeconds, sort_order: completedCount }
       setTasks(prev => prev.map(t => t.id === task.id ? updated : t))
+      // Save first, then log: keeps the window where polling can show it running again tiny
+      await supabase.from('tasks').update({ is_complete: true, timer_started_at: null, actual_seconds: updated.actual_seconds, sort_order: completedCount }).eq('id', task.id)
       await logWorkSession(task)
       // Never timed: it's credited its estimate, so show that in Work History too
       if (updated.actual_seconds === 0) await logMarkedDone(task)
-      await supabase.from('tasks').update({ is_complete: true, timer_started_at: null, actual_seconds: updated.actual_seconds, sort_order: completedCount }).eq('id', task.id)
     } else {
       const incompleteCount = tasks.filter(t => !t.is_complete && t.id !== task.id).length
       const updated: Task = { ...task, is_complete: false, timer_started_at: null, sort_order: incompleteCount }
@@ -570,6 +571,8 @@ export default function UserPanel({ panelUserId, currentUser, selectedDate, onDa
         <WorkHistoryModal
           task={tasks.find(t => t.id === historyTask.id) ?? historyTask}
           isSleeping={isSleeping}
+          canEdit={isOwner}
+          onChanged={() => setFetchKey(k => k + 1)}
           onClose={() => setHistoryTask(null)}
         />
       )}
